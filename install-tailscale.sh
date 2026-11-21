@@ -12,6 +12,8 @@ if [ ! -f /etc/starfish-release ]; then
     exit 1
 fi
 
+INSTALL_BINDIR=/media/developer/bin/
+
 # Map uname -m output to Tailscale's arch naming
 detect_arch() {
     case "$(uname -m)" in
@@ -21,6 +23,15 @@ detect_arch() {
         i386|i686)            echo "386" ;;
         *)                     echo "" ;;
     esac
+}
+
+# Get currently installed version, if any
+get_installed_version() {
+    if [ -x "${INSTALL_BINDIR}tailscale" ]; then
+        "${INSTALL_BINDIR}tailscale" version 2>/dev/null | head -n1 | awk '{print $1}'
+    else
+        echo ""
+    fi
 }
 
 if [ -n "$2" ]; then
@@ -47,19 +58,34 @@ if [ -z "$1" ]; then
         exit 1
     fi
 
-    printf "Latest version found: %s (%s). Proceed? [y/N] " "$TAILSCALE_VERSION" "$TAILSCALE_ARCH"
-    read -r ANSWER < /dev/tty
-    case "$ANSWER" in
-        y|Y|yes|Yes) ;;
-        *) echo "Aborted."; exit 0 ;;
-    esac
+    INSTALLED_VERSION=$(get_installed_version)
+    if [ -n "$INSTALLED_VERSION" ] && [ "$INSTALLED_VERSION" = "$TAILSCALE_VERSION" ]; then
+        echo "Already up to date: installed version is ${INSTALLED_VERSION}."
+        printf "Reinstall anyway? [y/N] "
+        read -r ANSWER < /dev/tty
+        case "$ANSWER" in
+            y|Y|yes|Yes) ;;
+            *) echo "Nothing to do."; exit 0 ;;
+        esac
+    else
+        if [ -n "$INSTALLED_VERSION" ]; then
+            echo "Installed version: ${INSTALLED_VERSION} -> Latest version: ${TAILSCALE_VERSION}"
+        else
+            echo "Latest version found: ${TAILSCALE_VERSION} (${TAILSCALE_ARCH})"
+        fi
+        printf "Proceed? [y/N] "
+        read -r ANSWER < /dev/tty
+        case "$ANSWER" in
+            y|Y|yes|Yes) ;;
+            *) echo "Aborted."; exit 0 ;;
+        esac
+    fi
 else
     TAILSCALE_VERSION="$1"
 fi
 
 TAILSCALE_DIST="tailscale_${TAILSCALE_VERSION}_${TAILSCALE_ARCH}"
 TAILSCALE_TARBALL="https://pkgs.tailscale.com/stable/${TAILSCALE_DIST}.tgz"
-INSTALL_BINDIR=/media/developer/bin/
 
 echo "Checking ${TAILSCALE_TARBALL}..."
 if ! curl -sfI "$TAILSCALE_TARBALL" > /dev/null; then
