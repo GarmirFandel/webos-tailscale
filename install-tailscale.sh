@@ -35,6 +35,16 @@ get_installed_version() {
     fi
 }
 
+# Start tailscaled detached from this shell's session: a plain "&" leaves it
+# in the SSH session, and it gets killed (SIGHUP) as soon as you log out.
+start_tailscaled() {
+    if command -v setsid > /dev/null 2>&1; then
+        setsid /media/developer/bin/tailscaled > /tmp/tailscaled.log 2>&1 < /dev/null &
+    else
+        nohup /media/developer/bin/tailscaled > /tmp/tailscaled.log 2>&1 < /dev/null &
+    fi
+}
+
 # Read the latest tarball name for an arch from the JSON index
 # (e.g. "tailscale_1.106.6_arm64.tgz"). No jq on webOS: grep/sed only.
 get_latest_tarball() {
@@ -195,7 +205,7 @@ if ! mv -f "${STAGING_DIR}/tailscaled" "${INSTALL_BINDIR}tailscaled" \
     echo "Error: could not move the new binaries into ${INSTALL_BINDIR}."
     if [ -x "${INSTALL_BINDIR}tailscaled" ]; then
         echo "Restarting the tailscaled currently in ${INSTALL_BINDIR}..."
-        /media/developer/bin/tailscaled > /tmp/tailscaled.log 2>&1 &
+        start_tailscaled
     fi
     exit 1
 fi
@@ -217,6 +227,6 @@ if ! grep -q "$INSTALL_BINDIR" /home/root/.profile 2>/dev/null; then
 fi
 
 echo "Restarting tailscaled..."
-/media/developer/bin/tailscaled > /tmp/tailscaled.log 2>&1 &
+start_tailscaled
 
 echo "Done! Run 'tailscale status' to verify, or 'tailscale up' if re-authentication is needed."
