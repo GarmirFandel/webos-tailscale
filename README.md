@@ -105,7 +105,7 @@ or switch to the app.
 ## Credits
 
 - [@mariotaku](https://github.com/mariotaku)
-- Claude Sonnet 5
+- Claude Opus 5.5
 
 ## License
 
