@@ -13,6 +13,7 @@ if [ ! -f /etc/starfish-release ]; then
 fi
 
 INSTALL_BINDIR=/media/developer/bin/
+PKGS_URL="https://pkgs.tailscale.com/stable"
 
 # Map uname -m output to Tailscale's arch naming
 detect_arch() {
@@ -34,6 +35,15 @@ get_installed_version() {
     fi
 }
 
+# Read the latest tarball name for an arch from the JSON index
+# (e.g. "tailscale_1.106.6_arm64.tgz"). No jq on webOS: grep/sed only.
+get_latest_tarball() {
+    curl -fsSL "${PKGS_URL}/?mode=json" \
+        | grep -oE "\"$1\"[[:space:]]*:[[:space:]]*\"tailscale_[0-9]+\.[0-9]+\.[0-9]+_$1\.tgz\"" \
+        | head -n1 \
+        | sed -E 's/.*"(tailscale_[^"]+\.tgz)"$/\1/'
+}
+
 if [ -n "$2" ]; then
     TAILSCALE_ARCH="$2"
     echo "Using architecture from argument: ${TAILSCALE_ARCH}"
@@ -48,11 +58,19 @@ else
     echo "Detected architecture: ${TAILSCALE_ARCH} (uname -m: $(uname -m))"
 fi
 
+case "$TAILSCALE_ARCH" in
+    *[!a-z0-9]*)
+        echo "Error: invalid architecture '${TAILSCALE_ARCH}'."
+        exit 1
+        ;;
+esac
+
 if [ -z "$1" ]; then
     echo "No version specified, checking latest available for ${TAILSCALE_ARCH}..."
-    TAILSCALE_VERSION=$(curl -sSL "https://pkgs.tailscale.com/stable/" | grep -oE "tailscale_[0-9]+\.[0-9]+\.[0-9]+_${TAILSCALE_ARCH}\.tgz" | sed -E "s/tailscale_([0-9.]+)_.*/\1/" | awk -F. '{ printf "%05d%05d%05d %s\n", $1, $2, $3, $0 }' | sort | tail -n1 | awk '{print $2}')
+    LATEST_TARBALL=$(get_latest_tarball "$TAILSCALE_ARCH")
+    TAILSCALE_VERSION=$(echo "$LATEST_TARBALL" | sed -E "s/^tailscale_([0-9.]+)_.*/\1/")
 
-    if [ -z "$TAILSCALE_VERSION" ]; then
+    if [ -z "$LATEST_TARBALL" ] || [ -z "$TAILSCALE_VERSION" ]; then
         echo "Error: could not detect the latest version automatically for arch '${TAILSCALE_ARCH}'."
         echo "Specify one manually: $0 <version> [arch]"
         exit 1
@@ -84,15 +102,86 @@ else
     TAILSCALE_VERSION="$1"
 fi
 
-TAILSCALE_DIST="tailscale_${TAILSCALE_VERSION}_${TAILSCALE_ARCH}"
-TAILSCALE_TARBALL="https://pkgs.tailscale.com/stable/${TAILSCALE_DIST}.tgz"
+case "$TAILSCALE_VERSION" in
+    ""|*[!0-9.]*)
+        echo "Error: invalid version '${TAILSCALE_VERSION}' (expected e.g. 1.106.6)."
+        exit 1
+        ;;
+esac
 
-echo "Checking ${TAILSCALE_TARBALL}..."
-if ! curl -sfI "$TAILSCALE_TARBALL" > /dev/null; then
-    echo "Error: could not find ${TAILSCALE_DIST}.tgz on pkgs.tailscale.com/stable/"
+TAILSCALE_DIST="tailscale_${TAILSCALE_VERSION}_${TAILSCALE_ARCH}"
+TAILSCALE_TARBALL="${PKGS_URL}/${TAILSCALE_DIST}.tgz"
+
+# Temporary files: the tarball goes to /tmp, the extracted binaries to a
+# staging dir next to the install dir (same filesystem, so the final swap
+# is a plain rename). Both are removed on exit, whatever happens.
+TMP_DIR=$(mktemp -d /tmp/tailscale-install.XXXXXX) || {
+    echo "Error: could not create a temporary directory in /tmp."
+    exit 1
+}
+STAGING_DIR="${INSTALL_BINDIR}.tailscale-staging.$$"
+cleanup() {
+    rm -rf "$TMP_DIR" "$STAGING_DIR"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
+
+TARBALL_FILE="${TMP_DIR}/${TAILSCALE_DIST}.tgz"
+
+echo "Downloading Tailscale ${TAILSCALE_VERSION} (${TAILSCALE_ARCH})..."
+if ! curl -fsSL -o "$TARBALL_FILE" "$TAILSCALE_TARBALL"; then
+    echo "Error: could not download ${TAILSCALE_DIST}.tgz from ${PKGS_URL}/"
     echo "Check the version/arch and try again."
     exit 1
 fi
+
+echo "Verifying SHA-256 checksum..."
+EXPECTED_SHA=$(curl -fsSL "${TAILSCALE_TARBALL}.sha256" | awk '{print $1; exit}' | tr 'A-F' 'a-f')
+case "$EXPECTED_SHA" in
+    ""|*[!0-9a-f]*)
+        echo "Error: could not fetch a valid checksum from ${TAILSCALE_TARBALL}.sha256"
+        exit 1
+        ;;
+esac
+if [ "${#EXPECTED_SHA}" -ne 64 ]; then
+    echo "Error: could not fetch a valid checksum from ${TAILSCALE_TARBALL}.sha256"
+    exit 1
+fi
+ACTUAL_SHA=$(sha256sum "$TARBALL_FILE" | awk '{print $1}')
+if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+    echo "Error: checksum mismatch for ${TAILSCALE_DIST}.tgz"
+    echo "  expected: ${EXPECTED_SHA}"
+    echo "  got:      ${ACTUAL_SHA}"
+    echo "Nothing was changed."
+    exit 1
+fi
+echo "Checksum OK."
+
+mkdir -p "$INSTALL_BINDIR" "$STAGING_DIR" || {
+    echo "Error: could not create ${STAGING_DIR}."
+    exit 1
+}
+
+echo "Extracting..."
+if ! tar -xzf "$TARBALL_FILE" -C "$STAGING_DIR" "$TAILSCALE_DIST/tailscaled" "$TAILSCALE_DIST/tailscale" --strip-components=1 \
+    || [ ! -f "${STAGING_DIR}/tailscale" ] || [ ! -f "${STAGING_DIR}/tailscaled" ]; then
+    echo "Error: could not extract tailscale/tailscaled from the tarball. Nothing was changed."
+    exit 1
+fi
+chmod 755 "${STAGING_DIR}/tailscale" "${STAGING_DIR}/tailscaled"
+rm -f "$TARBALL_FILE"
+
+echo "Testing the new binaries..."
+NEW_VERSION=$("${STAGING_DIR}/tailscale" version 2>/dev/null | head -n1 | awk '{print $1}')
+if [ -z "$NEW_VERSION" ]; then
+    echo "Error: the downloaded 'tailscale' binary does not run on this device (wrong architecture?)."
+    echo "Nothing was changed."
+    exit 1
+fi
+if [ "$NEW_VERSION" != "$TAILSCALE_VERSION" ]; then
+    echo "Warning: the new binary reports version ${NEW_VERSION}, expected ${TAILSCALE_VERSION}."
+fi
+echo "New binary runs: ${NEW_VERSION}"
 
 if pgrep tailscaled > /dev/null 2>&1; then
     echo "Stopping running tailscaled..."
@@ -100,10 +189,16 @@ if pgrep tailscaled > /dev/null 2>&1; then
     sleep 1
 fi
 
-mkdir -p "$INSTALL_BINDIR"
-
-echo "Downloading Tailscale ${TAILSCALE_VERSION} (${TAILSCALE_ARCH})..."
-curl -sSL "$TAILSCALE_TARBALL" | tar -xz -C "$INSTALL_BINDIR" "$TAILSCALE_DIST/tailscaled" "$TAILSCALE_DIST/tailscale" --strip-components=1
+echo "Installing binaries into ${INSTALL_BINDIR}..."
+if ! mv -f "${STAGING_DIR}/tailscaled" "${INSTALL_BINDIR}tailscaled" \
+    || ! mv -f "${STAGING_DIR}/tailscale" "${INSTALL_BINDIR}tailscale"; then
+    echo "Error: could not move the new binaries into ${INSTALL_BINDIR}."
+    if [ -x "${INSTALL_BINDIR}tailscaled" ]; then
+        echo "Restarting the tailscaled currently in ${INSTALL_BINDIR}..."
+        /media/developer/bin/tailscaled > /tmp/tailscaled.log 2>&1 &
+    fi
+    exit 1
+fi
 
 echo "Adding tailscaled to init.d..."
 
@@ -122,6 +217,6 @@ if ! grep -q "$INSTALL_BINDIR" /home/root/.profile 2>/dev/null; then
 fi
 
 echo "Restarting tailscaled..."
-/media/developer/bin/tailscaled &> /tmp/tailscaled.log &
+/media/developer/bin/tailscaled > /tmp/tailscaled.log 2>&1 &
 
 echo "Done! Run 'tailscale status' to verify, or 'tailscale up' if re-authentication is needed."
