@@ -5,9 +5,17 @@ It is based on  [@mariotaku](https://github.com/mariotaku)'s original script, bu
 
 > **Prefer the app.** The companion Homebrew Channel app
 > [GarmirFandel/webos-tailscale-app](https://github.com/GarmirFandel/webos-tailscale-app)
-> now installs and updates Tailscale by itself (same JSON index, SHA-256 check,
-> test run and rollback), with no SSH session needed. It can fully replace this
-> script; the script stays available for people who prefer the command line.
+> (Tailscale Manager) installs and updates Tailscale by itself (same JSON index,
+> SHA-256 check, test run and rollback), with no SSH session needed. It also
+> shows the connection and your devices, logs in with a QR code, picks an exit
+> node, handles several accounts and notifies new versions on the TV. It can
+> fully replace this script; the script stays available for people who prefer
+> the command line.
+>
+> The two use the same layout (`/media/developer/bin` and the
+> `init.d/tailscaled` boot script) but do not depend on each other: the app
+> picks up a Tailscale installed by this script as it is, and you can keep
+> using either one, or both.
 
 ## Requirements
 
