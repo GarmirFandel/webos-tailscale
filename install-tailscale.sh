@@ -210,6 +210,11 @@ if ! mv -f "${STAGING_DIR}/tailscaled" "${INSTALL_BINDIR}tailscaled" \
     exit 1
 fi
 
+# Tailscale Manager (the app) keeps a symlink here to its own boot script:
+# writing through it would change the app's file, so leave it alone.
+if [ -L /var/lib/webosbrew/init.d/tailscaled ]; then
+echo "init.d/tailscaled is managed by the Tailscale Manager app, leaving it as it is."
+else
 echo "Adding tailscaled to init.d..."
 
 cat <<EOF > /var/lib/webosbrew/init.d/tailscaled
@@ -220,6 +225,7 @@ mount -o bind /tmp/resolv.conf /etc/resolv.conf
 /media/developer/bin/tailscaled &> /tmp/tailscaled.log &
 EOF
 chmod +x /var/lib/webosbrew/init.d/tailscaled
+fi
 
 echo "Setting up PATH..."
 if ! grep -q "$INSTALL_BINDIR" /home/root/.profile 2>/dev/null; then
