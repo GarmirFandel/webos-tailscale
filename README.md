@@ -16,27 +16,10 @@ It is based on  [@mariotaku](https://github.com/mariotaku)'s original script, bu
 
 ## Usage
 
-Don't pipe the script from the `main` branch straight into `sh`
-(`curl ... /main/install-tailscale.sh | sh`): it runs as root, and you would be
-running whatever `main` contains at that moment, unread. Download a **tagged
-release** instead, read it, then run it.
-
-Over SSH on the TV:
+Over SSH on the TV, this always runs the latest version of the script:
 
 ```sh
-cd /tmp
-curl -fsSLO https://raw.githubusercontent.com/GarmirFandel/webos-tailscale/v2.0.0/install-tailscale.sh
-more install-tailscale.sh      # read it before running it
-sh install-tailscale.sh
-```
-
-Replace `v2.0.0` with the release you want (see the
-[releases/tags](https://github.com/GarmirFandel/webos-tailscale/tags)). For an
-even stronger guarantee, use a full commit hash instead of the tag: a commit
-hash can never point to different content later, while a tag in principle can.
-
-```sh
-curl -fsSLO https://raw.githubusercontent.com/GarmirFandel/webos-tailscale/<commit-sha>/install-tailscale.sh
+curl -fsSL https://raw.githubusercontent.com/GarmirFandel/webos-tailscale/main/install-tailscale.sh | sh
 ```
 
 This auto-detects both the device architecture and the latest stable Tailscale version.
@@ -44,9 +27,12 @@ This auto-detects both the device architecture and the latest stable Tailscale v
 You can also specify a version and/or architecture explicitly:
 
 ```sh
-sh install-tailscale.sh 1.104.1 arm64
-sh install-tailscale.sh "" arm64      # latest version, forced architecture
+curl -fsSL https://raw.githubusercontent.com/GarmirFandel/webos-tailscale/main/install-tailscale.sh | sh -s -- 1.104.1 arm64
+curl -fsSL https://raw.githubusercontent.com/GarmirFandel/webos-tailscale/main/install-tailscale.sh | sh -s -- "" arm64      # latest version, forced architecture
 ```
+
+If you'd rather pin a specific release of the script, replace `main` in the URL
+with a tag from the [tags page](https://github.com/GarmirFandel/webos-tailscale/tags) (e.g. `v2.0.0`).
 
 | Argument | Description | Default |
 |---|---|---|
@@ -82,19 +68,10 @@ Open the printed login link on any other device's browser to complete authentica
 
 ## Updating
 
-Re-run the script you downloaded (or download a newer tagged release first, and read it again):
-
-```sh
-sh /tmp/install-tailscale.sh
-```
-
+Just re-run the same `curl | sh` command you used for the installation (a shell alias for it in `~/.profile` works well).
 It stops the running `tailscaled` only after the new binaries have been downloaded, verified and tested, then replaces them. No need to re-authenticate: Tailscale's node state persists independently of the binaries.
 
 Or let the [webos-tailscale-app](https://github.com/GarmirFandel/webos-tailscale-app) handle updates for you.
-
-If you set up a shell alias that runs `curl ... /main/install-tailscale.sh | sh`
-(for example in `~/.profile`), replace it with the download-read-run steps above
-or switch to the app.
 
 ## Notes
 
