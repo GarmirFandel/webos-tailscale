@@ -4,7 +4,7 @@ A shell script to install and update [Tailscale](https://tailscale.com/) on root
 It is based on  [@mariotaku](https://github.com/mariotaku)'s original script, but with a few modifications/upgrades, like TV architecture auto-detection, latest Tailscale version fetching and checksum verification.
 
 > **Prefer the app.** The companion Homebrew Channel app
-> [GarmirFandel/webos-tailscale-app](https://github.com/GarmirFandel/webos-tailscale-app)
+> [GarmirFandel/webos-tailscale-manager](https://github.com/GarmirFandel/webos-tailscale-manager)
 > (Tailscale Manager) installs and updates Tailscale by itself (same JSON index,
 > SHA-256 check, test run and rollback), with no SSH session needed. It also
 > shows the connection and your devices, logs in with a QR code, picks an exit
@@ -79,7 +79,7 @@ Open the printed login link on any other device's browser to complete authentica
 Just re-run the same `curl | sh` command you used for the installation (a shell alias for it in `~/.profile` works well).
 It stops the running `tailscaled` only after the new binaries have been downloaded, verified and tested, then replaces them. No need to re-authenticate: Tailscale's node state persists independently of the binaries.
 
-Or let the [webos-tailscale-app](https://github.com/GarmirFandel/webos-tailscale-app) handle updates for you.
+Or let the [webos-tailscale-manager](https://github.com/GarmirFandel/webos-tailscale-manager) handle updates for you.
 
 ## Notes
 
