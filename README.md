@@ -52,13 +52,14 @@ with a tag from the [tags page](https://github.com/GarmirFandel/webos-tailscale/
 1. Verifies it's running as root on a webOS device
 2. Detects the device architecture (or uses the one explicitly provided)
 3. Reads the latest stable Tailscale version for that architecture from the official JSON index (`https://pkgs.tailscale.com/stable/?mode=json`), if none is specified
-4. Downloads the tarball to a temporary file in `/tmp` and verifies it against the SHA-256 checksum Tailscale publishes next to it (`<tarball>.sha256`); on a mismatch it stops without touching anything
-5. Extracts `tailscale` and `tailscaled` to a staging folder and checks that the new `tailscale version` actually runs on the TV
-6. Only then stops the running `tailscaled` and swaps the new binaries into `/media/developer/bin/`
-7. Registers `tailscaled` as a Homebrew Channel init.d service, so it starts automatically on boot
-8. Sets up a bind-mount for `/etc/resolv.conf`, needed because `/etc/` is read-only on webOS
-9. Adds the install directory to `PATH` in `/home/root/.profile`
-10. Removes its temporary files, whether it succeeded or not
+4. Checks the free space, downloads the tarball and verifies it against the SHA-256 checksum Tailscale publishes next to it (`<tarball>.sha256`)
+5. Extracts `tailscale` and `tailscaled` to a staging folder and checks that both actually run on the TV. Up to here, any error stops the script without touching the installed version
+6. Stops the running `tailscaled`, swaps the new binaries into `/media/developer/bin/` and starts the new one
+7. Waits for `tailscaled` to answer. **If it doesn't, the previous version is put back and restarted**, and the log of the failed start is kept in `/tmp/tailscaled-failed.log`
+8. Registers `tailscaled` as a Homebrew Channel init.d service, so it starts automatically on boot (left alone if Tailscale Manager handles it, or if you turned it off)
+9. Bind-mounts a copy of `/etc/resolv.conf`, needed because `/etc/` is read-only on webOS
+10. Adds the install directory to `PATH` in `/home/root/.profile`
+11. Removes its temporary files, whether it succeeded or not
 
 ## First-time setup
 
@@ -77,7 +78,9 @@ Open the printed login link on any other device's browser to complete authentica
 ## Updating
 
 Just re-run the same `curl | sh` command you used for the installation (a shell alias for it in `~/.profile` works well).
-It stops the running `tailscaled` only after the new binaries have been downloaded, verified and tested, then replaces them. No need to re-authenticate: Tailscale's node state persists independently of the binaries.
+The running `tailscaled` is stopped only after the new binaries have been downloaded, verified and tested, and if the new version doesn't start the previous one comes back by itself. No need to re-authenticate: Tailscale's node state persists independently of the binaries.
+
+You can also update while connected **through** Tailscale: the connection freezes for a few seconds or drops, but the script carries on to the end.
 
 Or let the [webos-tailscale-manager](https://github.com/GarmirFandel/webos-tailscale-manager) handle updates for you.
 
@@ -85,7 +88,13 @@ Or let the [webos-tailscale-manager](https://github.com/GarmirFandel/webos-tails
 
 - Tested on webOS 6 (LG C1, arm64) and an older arm (32-bit) webOS model.
 - If `tailscale`/`tailscaled` aren't found right after install in an already-open SSH session, either run `export PATH=$PATH:/media/developer/bin` or reconnect — `.profile` is only read on new sessions.
-- `/tmp` is in RAM on webOS: the download (~30 MB) is deleted as soon as the binaries are extracted.
+- About 160 MB of free space are needed during the installation (100 MB if there is enough free RAM for the download); the installed binaries take about 72 MB.
+
+### Older TVs (webOS 3 and 4)
+
+- The script only relies on basic tools and has fallbacks for the ones an old webOS may lack. This was checked by hiding those tools on a webOS 6 TV, not on every old model: if something fails on yours, please [open an issue](https://github.com/GarmirFandel/webos-tailscale/issues) with the output.
+- Without a TUN device (`/dev/net/tun`), Tailscale runs with [userspace networking](https://tailscale.com/kb/1112/userspace-networking): the TV can be reached from your tailnet, but the apps on the TV cannot open connections to your other devices or use an exit node.
+- "Secure connection failed" usually means that the TV's date and time are wrong.
 
 ## Credits
 
