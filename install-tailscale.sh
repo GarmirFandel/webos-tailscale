@@ -2,6 +2,7 @@
 #
 # Installs or updates Tailscale on a rooted LG webOS TV.
 # Usage: install-tailscale.sh [version] [arch]
+#        install-tailscale.sh uninstall
 #
 # Written for the old busybox tools of webOS 3/4 too: POSIX sh only, no jq,
 # no "sed -E", no "tar --strip-components", no "timeout".
@@ -17,6 +18,8 @@ BOOT_OFF_FLAG=/var/lib/tailscale-manager/boot-disabled
 DAEMON_LOG=/tmp/tailscaled.log
 FAILED_LOG=/tmp/tailscaled-failed.log
 SOCKET=/var/run/tailscale/tailscaled.sock
+STATE_DIR=/var/lib/tailscale
+PROFILE=/home/root/.profile
 LOCK_DIR=/tmp/tailscale-install.lock
 PKGS_URL="https://pkgs.tailscale.com/stable"
 
@@ -121,7 +124,7 @@ ask() {
     ANSWER=""
     if ! { read -r ANSWER < /dev/tty; } 2>/dev/null; then
         echo
-        echo "No terminal to ask on: give the version as an argument to skip the question."
+        echo "There is no terminal to ask on."
     fi
     case "$ANSWER" in
         y|Y|yes|Yes|YES) return 0 ;;
@@ -346,15 +349,139 @@ EOF
 }
 
 setup_path() {
-    grep -q "$BIN_DIR" /home/root/.profile 2>/dev/null && return
-    echo "export PATH=\$PATH:${BIN_DIR}" >> /home/root/.profile \
+    grep -q "$BIN_DIR" "$PROFILE" 2>/dev/null && return
+    echo "export PATH=\$PATH:${BIN_DIR}" >> "$PROFILE" \
         || echo "Warning: could not add ${BIN_DIR} to the PATH." >&2
+}
+
+# One run at a time (a lock left by a run that was killed is ignored).
+take_lock() {
+    trap cleanup EXIT
+    trap 'exit 1' HUP INT TERM
+    if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+        OTHER=$(cat "${LOCK_DIR}/pid" 2>/dev/null)
+        [ -n "$OTHER" ] && is_alive "$OTHER" && die "this script is already running (process ${OTHER})."
+    fi
+    LOCKED=1
+    echo $$ > "${LOCK_DIR}/pid"
+}
+
+# --- Uninstall ---
+
+account_ids() {
+    run_limited 10 "${BIN_DIR}/tailscale" switch --list 2>/dev/null | awk 'NR > 1 {print $1}'
+}
+
+# After a switch, the account needs a moment before it can log out.
+wait_account() {
+    N=10
+    while [ "$N" -gt 0 ]; do
+        run_limited 10 "${BIN_DIR}/tailscale" status --json --peers=false 2>/dev/null \
+            | grep "\"BackendState\"" | grep -v -q -e NoState -e Starting && return 0
+        sleep 1
+        N=$((N - 1))
+    done
+    return 1
+}
+
+# Logs out every account, so that the TV disappears from their tailnets.
+# Fails if at least one could not be logged out.
+logout_all() {
+    [ -x "${BIN_DIR}/tailscale" ] || return 1
+    if [ -z "$(daemon_pids)" ]; then
+        [ -x "${BIN_DIR}/tailscaled" ] && start_daemon || return 1
+    fi
+    IDS=$(account_ids)
+    if [ -z "$IDS" ]; then
+        # No account, or a version without "switch --list"
+        run_limited 30 "${BIN_DIR}/tailscale" logout > /dev/null 2>&1
+        return
+    fi
+    FAILED=0
+    for ID in $IDS; do
+        # "switch" fails for the account already in use when it is the only one
+        run_limited 20 "${BIN_DIR}/tailscale" switch "$ID" > /dev/null 2>&1
+        wait_account
+        run_limited 30 "${BIN_DIR}/tailscale" logout > /dev/null 2>&1
+        # What counts is that the account is gone from the list
+        account_ids | grep -q -x "$ID" && FAILED=1
+    done
+    return "$FAILED"
+}
+
+uninstall() {
+    if [ ! -e "${BIN_DIR}/tailscale" ] && [ ! -e "${BIN_DIR}/tailscaled" ] \
+        && [ ! -e "$INIT_SCRIPT" ] && [ ! -L "$INIT_SCRIPT" ] && [ ! -d "$STATE_DIR" ]; then
+        echo "Tailscale is not installed: nothing to do."
+        exit 0
+    fi
+
+    echo "This removes Tailscale from the TV: its programs and its start with the TV."
+    case "${SSH_CONNECTION%% *}" in
+        100.6[4-9].*|100.[7-9][0-9].*|100.1[01][0-9].*|100.12[0-7].*|fd7a:115c:a1e0:*)
+            echo "You are connected through Tailscale: you will lose this connection, but the"
+            echo "script goes on to the end. Then only the local address of the TV will work." ;;
+    esac
+    ask "Proceed?" || { echo "Aborted: nothing was changed."; exit 0; }
+    WIPE=""
+    if [ -d "$STATE_DIR" ]; then
+        echo "Its accounts and settings can be deleted too. Answer no to keep them, so that a"
+        echo "new installation works without logging in again."
+        ask "Log out and delete them? This cannot be undone." && WIPE=1
+    fi
+
+    take_lock
+    # Do not stop half way if the connection drops
+    trap : HUP INT TERM PIPE
+
+    LOGOUT_FAILED=""
+    if [ -n "$WIPE" ]; then
+        echo "Logging out..."
+        logout_all || LOGOUT_FAILED=1
+    fi
+
+    if [ -n "$(daemon_pids)" ]; then
+        echo "Stopping tailscaled..."
+        stop_daemon || die "could not stop tailscaled: nothing was removed." "Restart the TV and try again."
+    fi
+
+    echo "Removing..."
+    # Network interface and firewall rules that tailscaled may leave behind
+    [ -x "${BIN_DIR}/tailscaled" ] && run_limited 20 "${BIN_DIR}/tailscaled" --cleanup > /dev/null 2>&1
+    LEFT=""
+    for F in "$INIT_SCRIPT" "$BOOT_OFF_FLAG" "${BIN_DIR}/tailscale" "${BIN_DIR}/tailscaled" \
+        "$SOCKET" "$DAEMON_LOG" "$FAILED_LOG"; do
+        rm -f "$F" || LEFT="${LEFT} ${F}"
+    done
+    rm -rf "${BIN_DIR}"/.tailscale-staging.*
+    if [ -n "$WIPE" ]; then
+        rm -rf "$STATE_DIR" || LEFT="${LEFT} ${STATE_DIR}"
+    fi
+    # The folder and its PATH entry only go if nothing else uses them
+    if rmdir "$BIN_DIR" 2>/dev/null && [ -f "$PROFILE" ]; then
+        sed -i "\\#^export PATH=\\\$PATH:${BIN_DIR}/*\$#d" "$PROFILE"
+    fi
+    sync
+
+    [ -z "$LEFT" ] || die "some files could not be removed:${LEFT}"
+    echo "Done! Tailscale was removed."
+    if [ -n "$LOGOUT_FAILED" ]; then
+        echo "The TV could not log out of every account: remove it by hand from"
+        echo "https://login.tailscale.com/admin/machines"
+    fi
+    [ -n "$WIPE" ] || [ ! -d "$STATE_DIR" ] || echo "Accounts and settings were kept in ${STATE_DIR}"
+    echo "Restart the TV when you can, to undo the change to /etc/resolv.conf."
+    exit 0
 }
 
 main() {
     [ "$(id -u)" -eq 0 ] \
         || die "this script must be run as root." "See https://www.webosbrew.org/guides/rooting/"
     [ -f /etc/starfish-release ] || die "this script is for webOS TVs only."
+
+    case "$1" in
+        uninstall|--uninstall) uninstall ;;
+    esac
 
     ARCH="$2"
     [ -n "$ARCH" ] || ARCH=$(detect_arch)
@@ -383,23 +510,14 @@ main() {
             ask "Reinstall anyway?" || { echo "Nothing to do."; exit 0; }
         else
             echo "Installed: ${INSTALLED:-none}, latest: ${VERSION}"
-            ask "Proceed?" || { echo "Aborted."; exit 0; }
+            ask "Proceed?" || { echo "Aborted. (To skip the question, give the version as an argument.)"; exit 0; }
         fi
     fi
     case "$VERSION" in
         *[!0-9.]*) die "invalid version '${VERSION}' (expected e.g. 1.106.6)." ;;
     esac
 
-    trap cleanup EXIT
-    trap 'exit 1' HUP INT TERM
-
-    # One run at a time (a lock left by a run that was killed is ignored)
-    if ! mkdir "$LOCK_DIR" 2>/dev/null; then
-        OTHER=$(cat "${LOCK_DIR}/pid" 2>/dev/null)
-        [ -n "$OTHER" ] && is_alive "$OTHER" && die "this script is already running (process ${OTHER})."
-    fi
-    LOCKED=1
-    echo $$ > "${LOCK_DIR}/pid"
+    take_lock
 
     # Next to the install folder: same filesystem, so the swap is a rename.
     # Leftovers of a run cut by a power loss are removed.
