@@ -84,6 +84,16 @@ You can also update while connected **through** Tailscale: the connection freeze
 
 Or let the [webos-tailscale-manager](https://github.com/GarmirFandel/webos-tailscale-manager) handle updates for you.
 
+## Uninstalling
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/GarmirFandel/webos-tailscale/main/install-tailscale.sh | sh -s -- uninstall
+```
+
+It asks for confirmation, then stops Tailscale and removes its programs and its start with the TV. A second question lets you choose what happens to the accounts and settings (`/var/lib/tailscale`): log out and delete them, or keep them so that a new installation works without logging in again.
+
+Connect to the TV with its local address: over Tailscale you would lose the connection (the script still goes on to the end). If you use Tailscale Manager, you can do the same with "Uninstall Tailscale" in its settings; the script does not remove the app.
+
 ## Notes
 
 - Tested on webOS 6 (LG C1, arm64) and an older arm (32-bit) webOS model.
