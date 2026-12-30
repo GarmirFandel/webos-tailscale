@@ -92,6 +92,8 @@ curl -fsSL https://raw.githubusercontent.com/GarmirFandel/webos-tailscale/main/i
 
 It asks for confirmation, then stops Tailscale and removes its programs and its start with the TV. A second question lets you choose what happens to the accounts and settings (`/var/lib/tailscale`): log out and delete them, or keep them so that a new installation works without logging in again.
 
+After logging out, the TV can stay listed in the [admin console](https://login.tailscale.com/admin/machines) as a disconnected device: remove it there if you no longer need it.
+
 Connect to the TV with its local address: over Tailscale you would lose the connection (the script still goes on to the end). If you use Tailscale Manager, you can do the same with "Uninstall Tailscale" in its settings; the script does not remove the app.
 
 ## Notes

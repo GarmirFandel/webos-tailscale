@@ -384,7 +384,8 @@ wait_account() {
     return 1
 }
 
-# Logs out every account, so that the TV disappears from their tailnets.
+# Logs out every account. The TV can no longer connect with them, but it stays
+# listed in the admin console until someone removes it there.
 # Fails if at least one could not be logged out.
 logout_all() {
     [ -x "${BIN_DIR}/tailscale" ] || return 1
@@ -466,7 +467,10 @@ uninstall() {
     [ -z "$LEFT" ] || die "some files could not be removed:${LEFT}"
     echo "Done! Tailscale was removed."
     if [ -n "$LOGOUT_FAILED" ]; then
-        echo "The TV could not log out of every account: remove it by hand from"
+        echo "The TV could not log out of every account: remove it in the admin console:"
+        echo "https://login.tailscale.com/admin/machines"
+    elif [ -n "$WIPE" ]; then
+        echo "The TV may still be listed in the admin console, logged out. You can remove it there:"
         echo "https://login.tailscale.com/admin/machines"
     fi
     [ -n "$WIPE" ] || [ ! -d "$STATE_DIR" ] || echo "Accounts and settings were kept in ${STATE_DIR}"
